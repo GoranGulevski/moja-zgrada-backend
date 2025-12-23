@@ -22,7 +22,7 @@ class PaymentResource extends JsonResource
             'dueDate'     => $this->due_date 
                                 ? Carbon::parse($this->due_date)->toDateString()
                                 : null,
-            'status'      => $this->status === 'paid' ? 'Paid' : 'Unpaid',
+            'status'      => $this->status === 'paid' ? 'paid' : 'unpaid',
             'type'        => $this->type ?? 'maintenance',
         ];
     }

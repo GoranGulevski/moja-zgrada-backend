@@ -13,18 +13,75 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        // WEB група (со CSRF)
+
+        /*
+        |--------------------------------------------------------------------------
+        | 🌐 GLOBAL MIDDLEWARE
+        |--------------------------------------------------------------------------
+        | Овие middleware работат на СЕКОЕ барање.
+        | Тука се додава CORS, proxies, trim strings и заштитни слоеви.
+        */
+
+        $middleware->use([
+            // CORS хендлер (config/cors.php)
+            \Illuminate\Http\Middleware\HandleCors::class,
+
+            // Прокси / load balancers
+            \Illuminate\Http\Middleware\TrustProxies::class,
+
+            // Ограничување на големина на request body
+            \Illuminate\Foundation\Http\Middleware\ValidatePostSize::class,
+
+            // Maintenance mode
+            \Illuminate\Foundation\Http\Middleware\PreventRequestsDuringMaintenance::class,
+
+            // Trim input strings
+            \Illuminate\Foundation\Http\Middleware\TrimStrings::class,
+
+            // Претвора празни стрингови во null
+            \Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull::class,
+        ]);
+
+        /*
+        |--------------------------------------------------------------------------
+        | 🔗 MIDDLEWARE ALIASES
+        |--------------------------------------------------------------------------
+        | Овозможува користење на кратки имиња:
+        | Пр. 'throttle:60,1' или 'auth'
+        */
+
+        $middleware->alias([
+            'auth' => \App\Http\Middleware\Authenticate::class,
+            'throttle' => \Illuminate\Routing\Middleware\ThrottleRequests::class,
+        ]);
+
+        /*
+        |--------------------------------------------------------------------------
+        | 🌐 WEB GROUP
+        |--------------------------------------------------------------------------
+        | Се користи за веб рути со CSRF и сесии.
+        | Го оставам идентично како твојата верзија.
+        */
+
         $middleware->group('web', [
             \Illuminate\Cookie\Middleware\EncryptCookies::class,
             \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
             \Illuminate\Session\Middleware\StartSession::class,
             \Illuminate\View\Middleware\ShareErrorsFromSession::class,
-            \App\Http\Middleware\VerifyCsrfToken::class, // нашата класа со except 'api/*'
+            \App\Http\Middleware\VerifyCsrfToken::class,
             \Illuminate\Routing\Middleware\SubstituteBindings::class,
         ]);
 
-        // API група (без CSRF)
+        /*
+        |--------------------------------------------------------------------------
+        | 🛰️ API GROUP
+        |--------------------------------------------------------------------------
+        | Без CSRF, со throttle (rate limiting на API повици).
+        | Овде го додаваме throttle:60,1
+        */
+
         $middleware->group('api', [
+            'throttle:60,1',
             \Illuminate\Routing\Middleware\SubstituteBindings::class,
         ]);
     })

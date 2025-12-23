@@ -9,15 +9,16 @@ class PoolOption extends Model
 {
     use HasFactory;
 
+    protected $table = 'pool_options';
     protected $fillable = ['pool_id', 'text'];
 
     public function pool()
     {
-        return $this->belongsTo(Pool::class);
+        return $this->belongsTo(Pool::class, 'pool_id');
     }
 
-    public function responses()
+    public function votes()
     {
-        return $this->hasMany(PoolResponse::class, 'option_id');
+        return $this->hasMany(PoolVote::class, 'pool_option_id');
     }
 }

@@ -6,7 +6,8 @@ use Illuminate\Database\Seeder;
 use App\Models\User;
 use App\Models\Pool;
 use App\Models\PoolOption;
-use App\Models\PoolResponse;
+use App\Models\PoolVote;
+
 
 class PoolSeeder extends Seeder
 {
@@ -53,23 +54,23 @@ class PoolSeeder extends Seeder
 
         // 🔹 Неколку пример гласови
         if ($user1) {
-            PoolResponse::create([
+            PoolVote::create([
                 'pool_id'   => $pool1->id,
-                'option_id' => $opt1->id,
+                'pool_option_id' => $opt1->id,
                 'user_id'   => $user1->id,
             ]);
 
-            PoolResponse::create([
+            PoolVote::create([
                 'pool_id'   => $pool2->id,
-                'option_id' => $opt21->id,
+                'pool_option_id' => $opt21->id,
                 'user_id'   => $user1->id,
             ]);
         }
 
         if ($user2) {
-            PoolResponse::create([
+            PoolVote::create([
                 'pool_id'   => $pool1->id,
-                'option_id' => $opt2->id,
+                'pool_option_id' => $opt2->id,
                 'user_id'   => $user2->id,
             ]);
         }

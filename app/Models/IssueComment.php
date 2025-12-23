@@ -15,15 +15,26 @@ class IssueComment extends Model
         'body',
     ];
 
-    // 🔗 Припаѓа на проблем
+    protected $casts = [
+        'created_at' => 'datetime',
+        'updated_at' => 'datetime',
+    ];
+
     public function issue()
     {
         return $this->belongsTo(Issue::class);
     }
 
-    // 🔗 Корисник што го напишал коментарот
     public function user()
     {
         return $this->belongsTo(User::class);
     }
+
+    protected static function booted()
+{
+    static::created(function ($comment) {
+        (new \App\Services\PushService())->issueCommentCreated($comment);
+    });
+}
+
 }

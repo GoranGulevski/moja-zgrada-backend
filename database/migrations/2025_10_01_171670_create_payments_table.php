@@ -6,33 +6,27 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
     public function up(): void
     {
         Schema::create('payments', function (Blueprint $table) {
             $table->id();
 
-            // корисник кој ја прави уплатата
-            $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
+            // 🔗 Поврзан user
+            $table->foreignId('user_id')
+                ->constrained('users')
+                ->onDelete('cascade');
 
-            // основни полиња
-            $table->decimal('amount', 10, 2);               // износ
-            $table->string('description')->nullable();      // опис
-            $table->enum('status', ['Unpaid', 'Paid'])->default('Unpaid'); // статус
+            // 💰 Детали за плаќањето
+            $table->decimal('amount', 10, 2)->default(0);
+            $table->string('description')->nullable();
+            $table->enum('status', ['paid', 'unpaid'])->default('unpaid');
+            $table->enum('type', ['maintenance', 'utility', 'repair'])->default('maintenance');
+            $table->date('issued_at')->nullable();
 
-            // ново барани полиња
-            $table->string('type')->default('maintenance'); // тип на сметка (пример: maintenance, electricity, water...)
-            $table->date('issued_at')->nullable();          // датум на издавање
-
-            $table->timestamps(); // created_at + updated_at
+            $table->timestamps();
         });
     }
 
-    /**
-     * Reverse the migrations.
-     */
     public function down(): void
     {
         Schema::dropIfExists('payments');

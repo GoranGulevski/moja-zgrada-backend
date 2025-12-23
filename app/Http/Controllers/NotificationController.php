@@ -3,50 +3,82 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
-use App\Models\Notification;
+use App\Models\UserNotification;
 
 class NotificationController extends Controller
 {
-    // 📬 Сите известувања за најавениот корисник
-    public function index()
+    public function index(Request $request)
     {
-        try {
-            $user = Auth::user();
-            if (!$user) {
-                return response()->json(['message' => 'Unauthenticated'], 401);
-            }
+        $user = $request->user();
+        $perPage = (int) $request->integer('per_page', 10);
 
-            $notifications = Notification::where('user_id', $user->id)
-                ->orderBy('created_at', 'desc')
-                ->take(10)
-                ->get();
+        $items = UserNotification::with(['notification'])
+            ->where('user_id', $user->id)
+            ->orderByDesc('id')
+            ->paginate($perPage);
 
-            return response()->json([
-                'data' => $notifications,
-            ]);
-        } catch (\Throwable $e) {
-            return response()->json([
-                'error' => 'Failed to fetch notifications',
-                'message' => $e->getMessage(),
-            ], 500);
-        }
+        // Нормализиран одговор
+        $data = $items->through(function ($row) {
+            return [
+                'id'         => $row->id,
+                'read_at'    => $row->read_at,
+                'created_at' => $row->created_at,
+                'title'      => $row->notification?->title,
+                'body'       => $row->notification?->body,
+                'type'       => $row->notification?->type ?? 'info',
+            ];
+        });
+
+        return response()->json([
+            'data'  => $data->items(),
+            'meta'  => [
+                'current_page' => $items->currentPage(),
+                'last_page'    => $items->lastPage(),
+                'per_page'     => $items->perPage(),
+                'total'        => $items->total(),
+            ],
+            'links' => [
+                'first' => $items->url(1),
+                'last'  => $items->url($items->lastPage()),
+                'prev'  => $items->previousPageUrl(),
+                'next'  => $items->nextPageUrl(),
+            ],
+        ]);
     }
 
-    // ✅ Маркирај како прочитано
-    public function markAsRead($id)
+    public function unreadCount(Request $request)
     {
-        $user = Auth::user();
-        $notification = Notification::where('id', $id)
-            ->where('user_id', $user->id)
-            ->first();
+        $user = $request->user();
 
-        if (!$notification) {
+        $count = UserNotification::where('user_id', $user->id)
+            ->whereNull('read_at')
+            ->count();
+
+        return response()->json(['count' => $count]);
+    }
+
+    public function markAll(Request $request)
+    {
+        $user = $request->user();
+
+        UserNotification::where('user_id', $user->id)
+            ->whereNull('read_at')
+            ->update(['read_at' => now()]);
+
+        return response()->json(['ok' => true]);
+    }
+
+    public function markOne(Request $request)
+    {
+        $user = $request->user();
+        $id = (int) $request->integer('id');
+
+        $row = UserNotification::where('user_id', $user->id)->where('id', $id)->first();
+        if (!$row) {
             return response()->json(['message' => 'Not found'], 404);
         }
 
-        $notification->update(['read_at' => now()]);
-
-        return response()->json(['message' => 'Marked as read']);
+        $row->update(['read_at' => now()]);
+        return response()->json(['ok' => true]);
     }
 }

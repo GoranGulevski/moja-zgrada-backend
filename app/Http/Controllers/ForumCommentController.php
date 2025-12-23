@@ -2,68 +2,93 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\ForumComment;
 use Illuminate\Http\Request;
+use Illuminate\Http\JsonResponse;
+use App\Models\ForumPost;
+use App\Models\ForumComment;
 use App\Http\Resources\ForumCommentResource;
+use App\Services\PushService;
 
 class ForumCommentController extends Controller
 {
-    // 📌 Листа коментари за еден пост
-    public function index($postId)
-    {
-        $comments = ForumComment::with('user')
-            ->where('forum_post_id', $postId) // ✅ користи forum_post_id
-            ->latest()
-            ->get();
+    protected PushService $push;
 
-        return ForumCommentResource::collection($comments);
+    public function __construct(PushService $push)
+    {
+        $this->push = $push;
     }
 
-    // 📌 Креирање нов коментар
-    public function store(Request $request, $postId)
+    /**
+     * 📌 Листинг на коментари за пост (со pagination)
+     */
+    public function index(Request $request, ForumPost $post): JsonResponse
     {
-        $data = $request->validate([
-            'content' => 'required|string|max:1000',
+        $this->authorize('view', $post);
+
+        $perPage = (int) $request->query('per_page', 20);
+        $perPage = max(1, min($perPage, 100));
+
+        $comments = ForumComment::query()
+            ->where('forum_post_id', $post->id)
+            ->with(['user:id,name'])
+            ->orderBy('created_at', 'asc')
+            ->paginate($perPage);
+
+        return response()->json([
+            'data'  => ForumCommentResource::collection($comments),
+            'meta'  => [
+                'current_page' => $comments->currentPage(),
+                'last_page'    => $comments->lastPage(),
+                'per_page'     => $comments->perPage(),
+                'total'        => $comments->total(),
+            ],
+            'links' => [
+                'next' => $comments->nextPageUrl(),
+                'prev' => $comments->previousPageUrl(),
+            ],
         ]);
+    }
+
+    /**
+     * 🆕 Креирање коментар + AUTO-PUSH (автор + други коментатори)
+     */
+    public function store(Request $request, ForumPost $post): JsonResponse
+    {
+        // Можеш да користиш custom policy: createComment
+        $this->authorize('createComment', $post);
+
+        $validated = $request->validate([
+            'content' => ['required', 'string', 'max:2000'],
+        ]);
+
+        $user = $request->user();
 
         $comment = ForumComment::create([
-            'content'       => $data['content'],
-            'forum_post_id' => $postId, // ✅ правилно поле
-            'user_id'       => $request->user()->id,
+            'forum_post_id' => $post->id,
+            'user_id'       => $user->id,
+            'content'       => $validated['content'],
         ]);
 
-        return new ForumCommentResource($comment->load('user'));
+        $comment->loadMissing('user:id,name');
+
+        // 🔔 AUTO PUSH – нов коментар
+        $this->push->forumCommentCreated($comment);
+
+        return response()->json(
+            new ForumCommentResource($comment),
+            201
+        );
     }
 
-    // 📌 Ажурирај коментар (само автор)
-    public function update(Request $request, $commentId)
+    /**
+     * 🗑 Delete comment
+     */
+    public function destroy(Request $request, ForumComment $comment): JsonResponse
     {
-        $comment = ForumComment::findOrFail($commentId);
-
-        if ($request->user()->id !== $comment->user_id) {
-            return response()->json(['message' => 'Неовластено'], 403);
-        }
-
-        $data = $request->validate([
-            'content' => 'required|string|max:1000',
-        ]);
-
-        $comment->update(['content' => $data['content']]);
-
-        return new ForumCommentResource($comment);
-    }
-
-    // 📌 Избриши коментар (само автор или админ)
-    public function destroy(Request $request, $commentId)
-    {
-        $comment = ForumComment::findOrFail($commentId);
-
-        if ($request->user()->id !== $comment->user_id && $request->user()->role !== 'admin') {
-            return response()->json(['message' => 'Неовластено'], 403);
-        }
+        $this->authorize('delete', $comment);
 
         $comment->delete();
 
-        return response()->json(['message' => 'Коментарот е избришан']);
+        return response()->json(['success' => true]);
     }
 }

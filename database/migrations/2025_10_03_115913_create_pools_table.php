@@ -12,6 +12,7 @@ return new class extends Migration {
             $table->text('description')->nullable();
             $table->enum('status', ['open', 'closed'])->default('open');
             $table->foreignId('user_id')->constrained()->onDelete('cascade'); // creator
+            $table->date('expires_at')->nullable();
             $table->timestamps();
         });
     }

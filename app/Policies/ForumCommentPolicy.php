@@ -2,18 +2,26 @@
 
 namespace App\Policies;
 
-use App\Models\User;
 use App\Models\ForumComment;
+use App\Models\User;
 
 class ForumCommentPolicy
 {
-    public function update(User $user, ForumComment $comment)
+    public function viewAny(User $user): bool { return true; }
+    public function view(User $user, ForumComment $comment): bool { return true; }
+
+    public function create(User $user): bool
     {
-        return $user->id === $comment->user_id || $user->role === 'admin';
+        return $user->hasRole('admin') || $user->hasPermissionTo('create forum comments');
     }
 
-    public function delete(User $user, ForumComment $comment)
+    public function update(User $user, ForumComment $comment): bool
     {
-        return $user->id === $comment->user_id || $user->role === 'admin';
+        return $user->id === $comment->user_id || $user->hasRole('admin');
+    }
+
+    public function delete(User $user, ForumComment $comment): bool
+    {
+        return $user->id === $comment->user_id || $user->hasRole('admin');
     }
 }

@@ -2,20 +2,32 @@
 
 namespace App\Policies;
 
-use App\Models\User;
 use App\Models\ForumPost;
+use App\Models\User;
 
 class ForumPostPolicy
 {
-    // Само авторот или админ може да уреди
-    public function update(User $user, ForumPost $post)
+    public function viewAny(User $user): bool { return true; }
+    public function view(User $user, ForumPost $post): bool { return true; }
+
+    public function create(User $user): bool
     {
-        return $user->id === $post->user_id || $user->role === 'admin';
+        return $user !== null; // било кој најавен
     }
 
-    // Само авторот или админ може да избрише
-    public function delete(User $user, ForumPost $post)
+    public function update(User $user, ForumPost $post): bool
     {
-        return $user->id === $post->user_id || $user->role === 'admin';
+        return $user->id === $post->user_id || $user->hasRole('admin');
+    }
+
+    public function delete(User $user, ForumPost $post): bool
+    {
+        return $user->id === $post->user_id || $user->hasRole('admin');
+    }
+
+    // Custom
+    public function createComment(User $user, ForumPost $post): bool
+    {
+        return $user !== null && $post->status === 'open';
     }
 }

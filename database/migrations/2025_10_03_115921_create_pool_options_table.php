@@ -9,7 +9,7 @@ return new class extends Migration {
         Schema::create('pool_options', function (Blueprint $table) {
             $table->id();
             $table->foreignId('pool_id')->constrained()->onDelete('cascade');
-            $table->string('text');
+            $table->string('text')->default('');
             $table->timestamps();
         });
     }

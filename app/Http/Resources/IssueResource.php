@@ -11,37 +11,25 @@ class IssueResource extends JsonResource
         return [
             'id'          => $this->id,
             'title'       => $this->title,
-            
-            // description само ако бараме детали (load-нати comments или media)
-            'description' => $this->when(
-                $this->relationLoaded('comments') || $this->relationLoaded('media'),
-                $this->description
-            ),
-
+            'description' => $this->description,
             'status'      => $this->status,
             'priority'    => $this->priority,
-
-            // user: само ако е load-нат
-            'user'        => $this->when($this->relationLoaded('user'), function () {
-                return [
-                    'id'   => $this->user->id,
-                    'name' => $this->user->name,
-                ];
-            }),
-
-            // comments: само ако се load-нати
-            'comments'    => $this->when(
-                $this->relationLoaded('comments'),
-                fn() => IssueCommentResource::collection($this->comments)
-            ),
-
-            // media: само ако е load-нато
-            'media'       => $this->when(
-                $this->relationLoaded('media'),
-                fn() => IssueMediaResource::collection($this->media)
-            ),
-
             'created_at'  => $this->created_at,
+            'updated_at'  => $this->updated_at,
+
+            // 🧩 Вклучи бројачи за коментари и медиуми
+            'comments_count' => $this->when(isset($this->comments_count), (int) $this->comments_count, 0),
+            'media_count'    => $this->when(isset($this->media_count), (int) $this->media_count, 0),
+
+            // 👤 Корисник кој го пријавил проблемот
+            'user' => [
+                'id'   => optional($this->user)->id,
+                'name' => optional($this->user)->name,
+            ],
+
+            // 🖼️ Медиуми и коментари
+            'media'    => IssueMediaResource::collection($this->whenLoaded('media')),
+            'comments' => IssueCommentResource::collection($this->whenLoaded('comments')),
         ];
     }
 }

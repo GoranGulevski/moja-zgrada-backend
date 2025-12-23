@@ -10,100 +10,138 @@ use App\Models\Apartment;
 use App\Models\Payment;
 use App\Models\Issue;
 use App\Models\IssueComment;
+use App\Models\Pool;
+use App\Models\PoolOption;
+use App\Models\PoolVote;
+use App\Models\ForumPost;
+use App\Models\ForumComment;
 
 class DemoSeeder extends Seeder
 {
     public function run(): void
     {
-        // 1️⃣ Админ (ако постои -> го враќа, ако не -> го креира)
+        // 1️⃣ Админ
         $admin = User::firstOrCreate(
             ['email' => 'admin@zgrada.mk'],
             [
-                'name' => 'Admin User',
+                'name' => 'Администратор',
                 'password' => Hash::make('password'),
-                'role' => 'admin'
+                'role' => 'admin',
             ]
         );
 
-        // 2️⃣ Жители (ќе се креираат само ако не постојат по email)
-        $residents = collect();
+        // 2️⃣ Зграда
+        $building = Building::firstOrCreate(
+            ['name' => 'Moja Zgrada Tower'],
+            ['address' => 'Бул. Македонија 10, Скопје']
+        );
+
+        // 3️⃣ Станови (333)
+        $apartments = collect();
         foreach (range(1, 333) as $i) {
-            $residents->push(User::firstOrCreate(
-                ['email' => "resident{$i}@zgrada.mk"],
+            $apartments->push(Apartment::firstOrCreate(
                 [
-                    'name' => "Resident {$i}",
-                    'password' => Hash::make('password'),
-                    'role' => 'resident'
+                    'building_id' => $building->id,
+                    'number' => (string) $i,
+                ],
+                [
+                    'area' => rand(50, 120),
                 ]
             ));
         }
 
-        // 3️⃣ Зграда (ако постои со исто име -> врати, ако не -> креирај)
-        $building = Building::firstOrCreate(
-            ['name' => 'Moja Zgrada 1'],
-            ['address' => 'Бул. Македонија 10']
-        );
-
-        // 4️⃣ Станови (секој станар во свој стан)
-        foreach (range(1, 333) as $i) {
-            $apartment = Apartment::firstOrCreate(
-                [
-                    'building_id' => $building->id,
-                    'number' => (string) $i,
-                ]
-            );
-
-            // врзување на корисник со стан (update ако е празно)
-            if (!$residents[$i-1]->apartment_id) {
-                $residents[$i-1]->update(['apartment_id' => $apartment->id]);
+        // 4️⃣ Корисници (по 2 на стан)
+        $residents = collect();
+        foreach ($apartments as $apartment) {
+            foreach (range(1, 2) as $x) {
+                $email = "resident_{$apartment->number}_{$x}@zgrada.mk";
+                $residents->push(User::firstOrCreate(
+                    ['email' => $email],
+                    [
+                        'name' => "Станар {$apartment->number}/{$x}",
+                        'password' => Hash::make('password'),
+                        'role' => 'resident',
+                        'apartment_id' => $apartment->id,
+                    ]
+                ));
             }
         }
 
-        // 5️⃣ Проблеми (Issues) – само ако не постои
-        $issue = Issue::firstOrCreate(
-            ['title' => 'Лифтот не работи'],
+        // 5️⃣ Пример проблеми (Issues)
+        $exampleUsers = $residents->take(5);
+        foreach ($exampleUsers as $user) {
+            $issue = Issue::firstOrCreate(
+                ['title' => "Проблем #{$user->id} - Влага во подрум"],
+                [
+                    'description' => 'Пријавена влага и мувла во подрумот кај излезот на гаражата.',
+                    'status' => fake()->randomElement(['open', 'in-progress', 'resolved']),
+                    'priority' => fake()->randomElement(['low', 'medium', 'high']),
+                    'user_id' => $user->id,
+                ]
+            );
+
+            IssueComment::firstOrCreate(
+                ['issue_id' => $issue->id, 'user_id' => $admin->id],
+                ['body' => 'Администрацијата ќе испрати техничар во текот на неделата.']
+            );
+        }
+
+        // 6️⃣ Плаќања (по еден пример за првите 10 станови)
+        foreach ($apartments->take(10) as $apt) {
+            $usersInApt = $residents->where('apartment_id', $apt->id);
+            foreach ($usersInApt as $user) {
+                Payment::firstOrCreate(
+                    ['user_id' => $user->id, 'description' => 'Месечни трошоци - септември'],
+                    [
+                        'amount' => rand(2200, 3000),
+                        'issued_at' => now()->subDays(rand(5, 25)),
+                        'status' => fake()->randomElement(['Paid', 'Unpaid']),
+                    ]
+                );
+            }
+        }
+
+        // 7️⃣ Гласање (Voting)
+        $poll = Pool::firstOrCreate(
+            ['title' => 'Дали да се обнови фасадата на зградата?'],
             [
-                'description' => 'Заглавува на 3-ти спрат.',
+                'description' => 'Предлог од управниот одбор за реновирање на фасадата и влезот.',
                 'status' => 'open',
-                'priority' => 'high',
-                'user_id' => $residents[0]->id,
+                'user_id' => $admin->id,
             ]
         );
 
-        IssueComment::firstOrCreate(
-            [
-                'issue_id' => $issue->id,
-                'user_id' => $residents[1]->id,
-            ],
-            ['body' => 'Да, и кај мене се случи ова денес.']
-        );
+             $optionYes = PoolOption::firstOrCreate(['pool_id' => $poll->id, 'text' => 'Да']);
+             $optionNo = PoolOption::firstOrCreate(['pool_id' => $poll->id, 'text' => 'Не']);
 
-        // 6️⃣ Плаќања (Payments) – нема да се дуплираат по user_id + description
-        Payment::firstOrCreate(
-            ['user_id' => $residents[0]->id, 'description' => 'Месечни трошоци - септември'],
-            [
-                'amount' => 2500,
-                'issued_at' => now()->subDays(7),
-                'status' => 'Unpaid',
-            ]
-        );
 
-        Payment::firstOrCreate(
-            ['user_id' => $residents[1]->id, 'description' => 'Месечни трошоци - август'],
-            [
-                'amount' => 3000,
-                'issued_at' => now()->subMonth(),
-                'status' => 'Paid',
-            ]
-        );
+        foreach ($residents->take(100) as $user) {
+            PoolVote::firstOrCreate(
+                ['pool_id' => $poll->id, 'user_id' => $user->id],
+                ['pool_option_id' => rand(0, 1) ? $optionYes->id : $optionNo->id]
+            );
+        }
 
-        Payment::firstOrCreate(
-            ['user_id' => $residents[2]->id, 'description' => 'Месечни трошоци - јули'],
-            [
-                'amount' => 2800,
-                'issued_at' => now()->subMonths(3),
-                'status' => 'Paid',
-            ]
-        );
+        // 8️⃣ Форум (5 теми со коментари)
+        foreach (range(1, 5) as $i) {
+            $post = ForumPost::firstOrCreate(
+                ['title' => "Форум тема #{$i}"],
+                [
+                    'content' => "Ова е дискусија #{$i} за заеднички активности во зградата.",
+                    'status' => (rand(0, 1) ? 'open' : 'closed'),
+                    'user_id' => $residents->random()->id,
+                ]
+            );
+
+            foreach (range(1, rand(2, 4)) as $j) {
+                ForumComment::firstOrCreate(
+                    [
+                        'forum_post_id' => $post->id,
+                        'user_id' => $residents->random()->id,
+                        'content' => "Коментар {$j} на форум тема #{$i}.",
+                    ]
+                );
+            }
+        }
     }
 }

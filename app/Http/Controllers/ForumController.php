@@ -2,56 +2,149 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\ForumPost;
 use Illuminate\Http\Request;
-use App\Http\Resources\ForumResource;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Schema;
+use App\Models\ForumPost;
+use App\Http\Resources\ForumPostResource;
+use App\Services\PushService;
 
 class ForumController extends Controller
 {
-    // 📌 Листа постови
-    public function index()
+    protected PushService $push;
+
+    public function __construct(PushService $push)
     {
-        $posts = ForumPost::with('user')->latest()->paginate(10);
-        return ForumResource::collection($posts);
+        $this->push = $push;
     }
 
-    // 📌 Детали за еден пост
-    public function show($id)
+    /**
+     * 📌 Листинг на forum posts (со pagination + search + status)
+     */
+    public function index(Request $request): JsonResponse
     {
-        $post = ForumPost::with(['user', 'comments.user'])->findOrFail($id);
-        return new ForumResource($post);
+        $user   = $request->user();
+        $status = $request->query('status');
+        $search = $request->query('search');
+
+        $perPage = (int) $request->query('per_page', 10);
+        $perPage = max(1, min($perPage, 50));
+
+        $query = ForumPost::query()
+            ->with(['user:id,name'])
+            ->withCount('comments')
+            ->status($status)
+            ->search($search);
+
+        // Опционално филтрирање по building ако постои колоната и user има building_id
+        if ($user && Schema::hasColumn('forum_posts', 'building_id') && Schema::hasColumn('users', 'building_id')) {
+            if (!empty($user->building_id)) {
+                $query->where('building_id', $user->building_id);
+            }
+        }
+
+        $posts = $query->orderByDesc('created_at')->paginate($perPage);
+
+        return response()->json([
+            'data'  => ForumPostResource::collection($posts),
+            'meta'  => [
+                'current_page' => $posts->currentPage(),
+                'last_page'    => $posts->lastPage(),
+                'per_page'     => $posts->perPage(),
+                'total'        => $posts->total(),
+            ],
+            'links' => [
+                'next' => $posts->nextPageUrl(),
+                'prev' => $posts->previousPageUrl(),
+            ],
+        ]);
     }
 
-    // 📌 Креирање нов пост
-    public function store(Request $request)
+    /**
+     * 📌 Detalен пост
+     */
+    public function show(Request $request, ForumPost $post): JsonResponse
     {
-        $data = $request->validate([
-            'title'   => 'required|string|max:255',
-            'content' => 'required|string',
+        $this->authorize('view', $post);
+
+        $post->loadMissing('user:id,name')
+             ->loadCount('comments');
+
+        return response()->json(
+            new ForumPostResource($post)
+        );
+    }
+
+    /**
+     * 🆕 Креирање пост
+     */
+    public function store(Request $request): JsonResponse
+    {
+        $this->authorize('create', ForumPost::class);
+
+        $validated = $request->validate([
+            'title'   => ['required', 'string', 'max:255'],
+            'content' => ['required', 'string'],
         ]);
 
-        $post = ForumPost::create([
-            'title'   => $data['title'],
-            'content' => $data['content'],
-            'user_id' => $request->user()->id,
+        $user = $request->user();
+
+        $data = [
+            'title'   => $validated['title'],
+            'content' => $validated['content'],
+            'status'  => 'open',
+            'user_id' => $user->id,
+        ];
+
+        // Ако има building_id на user и колоната постои → пополни
+        if ($user && property_exists($user, 'building_id') && Schema::hasColumn('forum_posts', 'building_id')) {
+            $data['building_id'] = $user->building_id;
+        }
+
+        $post = ForumPost::create($data);
+        $post->loadMissing('user:id,name')->loadCount('comments');
+
+        // 🔔 AUTO PUSH – Forum пост креиран
+        $this->push->forumPostCreated($post);
+
+        return response()->json(
+            new ForumPostResource($post),
+            201
+        );
+    }
+
+    /**
+     * ✏️ Update на пост
+     */
+    public function update(Request $request, ForumPost $post): JsonResponse
+    {
+        $this->authorize('update', $post);
+
+        $validated = $request->validate([
+            'title'   => ['sometimes', 'required', 'string', 'max:255'],
+            'content' => ['sometimes', 'required', 'string'],
+            'status'  => ['sometimes', 'required', 'in:open,closed'],
         ]);
 
-        return new ForumResource($post->load('user','comments'));
+        $post->fill($validated);
+        $post->save();
+
+        $post->loadMissing('user:id,name')->loadCount('comments');
+
+        return response()->json(
+            new ForumPostResource($post)
+        );
     }
 
-    // 📌 Заклучи пост (опција за админ)
-    public function lock($id)
+    /**
+     * 🗑 Delete
+     */
+    public function destroy(Request $request, ForumPost $post): JsonResponse
     {
-        $post = ForumPost::findOrFail($id);
-        $post->update(['status' => 'locked']);
-        return new ForumResource($post);
-    }
+        $this->authorize('delete', $post);
 
-    // 📌 Избриши пост (soft delete?)
-    public function destroy($id)
-    {
-        $post = ForumPost::findOrFail($id);
         $post->delete();
-        return response()->json(['message' => 'Постот е избришан']);
+
+        return response()->json(['success' => true]);
     }
 }

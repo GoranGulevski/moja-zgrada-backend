@@ -3,102 +3,144 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Illuminate\Http\JsonResponse;
 use App\Models\Pool;
-use App\Models\PoolOption;
-use App\Models\PoolResponse;
-use App\Http\Resources\PoolResource;
+use App\Services\PoolService;
+use App\Http\Requests\PoolVoteRequest;
 
 class PoolController extends Controller
 {
-    // 📌 Листа на гласања (само основни податоци + опции)
-    public function index()
-    {
-        $pools = Pool::select('id','title','status','user_id','created_at')
-            ->with('options:id,pool_id,text')
-            ->latest()
-            ->paginate(10);
+    protected PoolService $service;
 
-        return PoolResource::collection($pools);
+    public function __construct(PoolService $service)
+    {
+        $this->service = $service;
     }
 
-    // 📌 Детали за едно гласање
-    public function show($id)
+    /**
+     * ✅ GET /api/pools?status=open|closed&per_page=10
+     * Листа гласања за најавениот корисник (со статус и pagination).
+     */
+    public function index(Request $request): JsonResponse
     {
-        $pool = Pool::with([
-            'user:id,name',
-            'options.responses.user:id,name'
-        ])->findOrFail($id);
+        $user   = $request->user();
+        $status = $request->query('status');        // 'open' | 'closed' | null
+        $per    = (int) ($request->query('per_page', 0));
 
-        return new PoolResource($pool);
-    }
-
-    // 📌 Креирање ново гласање
-    public function store(Request $request)
-    {
-        $data = $request->validate([
-            'title'       => 'required|string|max:255',
-            'description' => 'nullable|string',
-            'options'     => 'required|array|min:2',
-            'options.*'   => 'required|string|max:255'
-        ]);
-
-        $pool = Pool::create([
-            'title'       => $data['title'],
-            'description' => $data['description'] ?? null,
-            'status'      => 'open',
-            'user_id'     => $request->user()->id
-        ]);
-
-        foreach ($data['options'] as $opt) {
-            PoolOption::create([
-                'pool_id' => $pool->id,
-                'text'    => $opt
-            ]);
-        }
-
-        return new PoolResource($pool->load('options'));
-    }
-
-    // 📌 Гласање
-    public function vote($id, Request $request)
-    {
-        $pool = Pool::with('options')->findOrFail($id);
-
-        if ($pool->status !== 'open') {
-            return response()->json(['message' => 'Гласањето е затворено'], 400);
-        }
-
-        $request->validate([
-            'option_id' => 'required|exists:pool_options,id'
-        ]);
-
-        // ✅ проверка дали избраната опција е од ова гласање
-        if (!$pool->options->pluck('id')->contains($request->option_id)) {
-            return response()->json(['message' => 'Невалидна опција за ова гласање'], 422);
-        }
-
-        $response = PoolResponse::updateOrCreate(
-            ['pool_id' => $pool->id, 'user_id' => $request->user()->id],
-            ['option_id' => $request->option_id]
+        $pools = $this->service->listForUser(
+            userId: $user->id,
+            status: $status,
+            perPage: $per ?: null
         );
 
         return response()->json([
-            'success'  => true,
-            'response' => $response
+            'data' => $pools,
         ]);
     }
 
-    // 📌 Затворање на гласање (само админ)
-    public function close($id, Request $request)
+    /**
+     * ✅ GET /api/pools/{pool}
+     * Детали за одредено гласање со резултати и дали корисникот гласал.
+     */
+    public function show(Request $request, Pool $pool): JsonResponse
     {
-        $pool = Pool::findOrFail($id);
+        $user = $request->user();
 
-        if ($request->user()->role !== 'admin') {
-            return response()->json(['message' => 'Неовластен пристап'], 403);
+        $poolWithResults = $this->service->findWithResults(
+            poolId: $pool->id,
+            userId: $user->id
+        );
+
+        return response()->json([
+            'data' => $this->service->transform($poolWithResults, $user->id),
+        ]);
+    }
+
+    /**
+     * ✅ POST /api/pools/{pool}/vote
+     * Идемпотентно гласање со unique user_id → секој корисник може да гласа еднаш.
+     */
+    public function vote(PoolVoteRequest $request, Pool $pool): JsonResponse
+    {
+        $user = $request->user();
+        $optionId = (int) $request->validated()['option_id'];
+
+        // ----------------------------------------------------
+        // 1️⃣ Гласањето затворено?
+        // ----------------------------------------------------
+        if ($pool->status === 'closed') {
+            return response()->json([
+                'status'  => 'closed',
+                'message' => 'Гласањето е затворено.',
+            ], 400);
         }
 
-        $pool->update(['status' => 'closed']);
+        // ----------------------------------------------------
+        // 2️⃣ Дали опцијата му припаѓа на ова гласање?
+        // ----------------------------------------------------
+        $option = $pool->options()->whereKey($optionId)->first();
 
-        return new PoolResource($pool->load('options.responses'));
+        if (!$option) {
+            return response()->json([
+                'status'  => 'invalid_option',
+                'message' => 'Невалидна опција за ова гласање.',
+            ], 400);
+        }
+
+        // ----------------------------------------------------
+        // 3️⃣ Дали корисникот веќе гласал?
+        // ----------------------------------------------------
+        $existingVote = $pool->votes()
+            ->where('user_id', $user->id)
+            ->first();
+
+        if ($existingVote) {
+            return response()->json([
+                'status'  => 'already_voted',
+                'message' => 'Веќе сте гласале за ова гласање.',
+                'data'    => [
+                    'vote' => $existingVote,
+                    'pool' => $this->service->transform(
+                        $pool->fresh(['options', 'votes']),
+                        $user->id
+                    ),
+                ],
+            ], 200);
+        }
+
+        // ----------------------------------------------------
+        // 4️⃣ Креирање на глас
+        // ----------------------------------------------------
+        try {
+            $updatedPool = $this->service->vote(
+                poolId: $pool->id,
+                optionId: $optionId,
+                userId: $user->id
+            );
+        } catch (\Illuminate\Database\QueryException $e) {
+
+            if (str_contains($e->getMessage(), 'Duplicate entry')) {
+                return response()->json([
+                    'status'  => 'already_voted',
+                    'message' => 'Веќе сте гласале (duplicate detected).',
+                ], 200);
+            }
+
+            throw $e;
+        }
+
+        // ----------------------------------------------------
+        // ℹ️ 5️⃣ Нема повеќе increment('votes_count')
+        // votes_count и percent се пресметуваат во сервисот
+        // ----------------------------------------------------
+
+        // ----------------------------------------------------
+        // 6️⃣ Response
+        // ----------------------------------------------------
+        return response()->json([
+            'status'  => 'success',
+            'message' => 'Гласот е успешно зачуван.',
+            'data'    => $this->service->transform($updatedPool, $user->id),
+        ], 201);
     }
 }

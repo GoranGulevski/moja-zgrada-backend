@@ -10,28 +10,61 @@ class Issue extends Model
     use HasFactory;
 
     protected $fillable = [
-        'user_id',
         'title',
         'description',
         'status',
         'priority',
+        'user_id',
+        'building_id',
+        'apartment_id',
     ];
 
-    // 🔗 Кој го креирал проблемот
+    protected $casts = [
+        'created_at' => 'datetime',
+        'updated_at' => 'datetime',
+    ];
+
+    // ✅ Default status = open (ако не е поставен)
+    protected static function boot()
+    {
+        parent::boot();
+
+        static::creating(function ($model) {
+            if (!$model->status) {
+                $model->status = 'open';
+            }
+        });
+    }
+
+    // ─────────────────────────────
+    // ✅ RELATIONS
+    // ─────────────────────────────
+
     public function user()
     {
         return $this->belongsTo(User::class);
     }
 
-    // 🔗 Коментари
     public function comments()
     {
-        return $this->hasMany(IssueComment::class);
+        return $this->hasMany(IssueComment::class)->latest();
     }
 
-    // 🔗 Медија (слики, видеа)
     public function media()
     {
-        return $this->hasMany(IssueMedia::class);
+        return $this->hasMany(IssueMedia::class)->latest();
+    }
+
+    // ─────────────────────────────
+    // ✅ Query scopes
+    // ─────────────────────────────
+
+    // Не auto-load по default; ќе користиме with()/withCount() селективно
+    protected $with = [];
+
+    // Корисен scope за филтрирање по зграда
+    public function scopeForBuilding($query, $buildingId)
+    {
+        return $query->where('building_id', $buildingId);
     }
 }

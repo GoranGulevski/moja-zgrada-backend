@@ -5,82 +5,188 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\IssueController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\NotificationController;
-use App\Http\Controllers\PoolController; 
+use App\Http\Controllers\Admin\NotificationAdminController;
+use App\Http\Controllers\PoolController;
 use App\Http\Controllers\ForumController;
 use App\Http\Controllers\ForumCommentController;
-use Illuminate\Http\Request;
-
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DeviceTokenController;
+use App\Http\Controllers\PushTestController;
+use App\Http\Controllers\MeController;
 
 /*
 |--------------------------------------------------------------------------
-| API Routes
+| API Routes – Moja Zgrada
 |--------------------------------------------------------------------------
+|
+| Овде се дефинирани сите REST API рути за апликацијата "Moja Zgrada".
+| Вклучува: Auth, Issues, Payments, Pools (Voting), Forum, Notifications, Dashboard.
+|
 */
 
-// ✅ Auth routes
+/*────────────────────────────────────────
+| 🔹 Public Routes
+|────────────────────────────────────────*/
+
+Route::get('/ping', function () {
+    return response()->json([
+        'status' => 'ok',
+        'message' => 'API connection works ✅',
+    ]);
+});
+
+/*  
+|--------------------------------------------------------------------------
+| 📌 Push Test (Public) — ОСТАВЕНО ПУБЛИЧНО ЗА ТЕСТИРАЊЕ
+|-------------------------------------------------------------------------- 
+|
+| ВАЖНО:
+| Оваа рута моментално е public за полесно тестирање со Postman.
+| Кога ќе биде готово, ќе ја ставиме под auth:sanctum.
+|
+*/
+
+Route::post('/push/test', [PushTestController::class, 'sendTest']);
+
+
+/*────────────────────────────────────────
+| 🔐 Auth Routes
+|────────────────────────────────────────*/
+
 Route::prefix('auth')->group(function () {
+
     Route::post('/register', [AuthController::class, 'register']);
-    Route::post('/login', [AuthController::class, 'login']);
+    // 🛡️ Login route со brute-force заштита
+    Route::post('/login', [AuthController::class, 'login'])
+    ->middleware('throttle:5,1');
+
 
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('/me', [AuthController::class, 'me']);
         Route::post('/logout', [AuthController::class, 'logout']);
     });
+
 });
 
-// ✅ Issues (Problems)
-Route::middleware('auth:sanctum')->prefix('issues')->group(function () {
-    Route::get('/', [IssueController::class, 'index']);
-    Route::post('/', [IssueController::class, 'store']);
-    Route::get('/{id}', [IssueController::class, 'show']);
-    Route::post('/{id}/comment', [IssueController::class, 'comment']);
-    Route::post('/{id}/media', [IssueController::class, 'uploadMedia']);
+
+/*────────────────────────────────────────
+| 🔐 Protected Routes (auth:sanctum)
+|────────────────────────────────────────*/
+
+Route::middleware('auth:sanctum')->group(function () {
+
+    /*────────────────────────────────────────
+    | 🧾 Issues
+    |────────────────────────────────────────*/
+    Route::prefix('issues')->group(function () {
+        Route::get('/', [IssueController::class, 'index']);
+        Route::get('/{id}', [IssueController::class, 'show']);
+        Route::post('/', [IssueController::class, 'store']);
+        Route::post('/{id}/comments', [IssueController::class, 'addComment']);
+        Route::post('/{id}/media', [IssueController::class, 'addMedia']);
+        Route::patch('/{id}/status', [IssueController::class, 'changeStatus']);
+    });
+
+
+    /*────────────────────────────────────────
+    | 🗳️ Voting / Pools
+    |────────────────────────────────────────*/
+    Route::prefix('pools')->group(function () {
+        Route::get('/', [PoolController::class, 'index']);
+        Route::get('/{pool}', [PoolController::class, 'show']);
+        Route::post('/{pool}/vote', [PoolController::class, 'vote']);
+
+        // само за администратори
+        Route::post('/', [PoolController::class, 'store']);
+        Route::post('/{id}/close', [PoolController::class, 'close']);
+    });
+
+
+    /*────────────────────────────────────────
+    | 💳 Payments
+    |────────────────────────────────────────*/
+    Route::prefix('payments')->group(function () {
+        Route::get('/', [PaymentController::class, 'index']);
+        Route::get('/{payment}', [PaymentController::class, 'show']);
+        Route::post('/{payment}/pay', [PaymentController::class, 'pay']);
+    });
+
+    Route::get('/payments/{id}/download-invoice', [PaymentController::class, 'downloadInvoice']);
+
+
+    /*────────────────────────────────────────
+    | 💬 Forum (Posts + Comments)
+    |────────────────────────────────────────*/
+    Route::prefix('forum')->group(function () {
+
+        // Новите posts рути
+        Route::prefix('posts')->group(function () {
+            Route::get('/', [ForumController::class, 'index']);
+            Route::post('/', [ForumController::class, 'store']);
+            Route::get('/{post}', [ForumController::class, 'show']);
+            Route::put('/{post}', [ForumController::class, 'update']);
+            Route::delete('/{post}', [ForumController::class, 'destroy']);
+
+            // Коментари
+            Route::get('/{post}/comments', [ForumCommentController::class, 'index']);
+            Route::post('/{post}/comments', [ForumCommentController::class, 'store']);
+        });
+
+        // Стар alias
+        Route::get('/', [ForumController::class, 'index']);
+        Route::post('/', [ForumController::class, 'store']);
+        Route::get('/{post}', [ForumController::class, 'show']);
+        Route::put('/{post}', [ForumController::class, 'update']);
+        Route::delete('/{post}', [ForumController::class, 'destroy']);
+    });
+
+    Route::delete('/forum/comments/{comment}', [ForumCommentController::class, 'destroy']);
+
+
+
+    /*────────────────────────────────────────
+    | 🔔 Notifications (User Scope)
+    |────────────────────────────────────────*/
+    Route::prefix('notifications')->group(function () {
+        Route::get('/', [NotificationController::class, 'index']);
+        Route::get('/unread-count', [NotificationController::class, 'unreadCount']);
+        Route::post('/mark-all', [NotificationController::class, 'markAll']);
+        Route::post('/mark-one', [NotificationController::class, 'markOne']);
+    });
+
+
+    /*────────────────────────────────────────
+    | 🧑‍💼 Admin Notifications
+    |────────────────────────────────────────*/
+    Route::prefix('admin')->group(function () {
+        Route::post('/notifications', [NotificationAdminController::class, 'store']);
+        Route::post('/notifications/{id}/send', [NotificationAdminController::class, 'send']);
+    });
+
+
+    /*────────────────────────────────────────
+    | 📊 Dashboard
+    |────────────────────────────────────────*/
+    Route::get('/dashboard', [DashboardController::class, 'index']);
+
+
+    /*────────────────────────────────────────
+    | 📲 Push Notification – Device Register
+    |────────────────────────────────────────*/
+    Route::post('/device/register', [DeviceTokenController::class, 'store']);
+
+    /*────────────────────────────────────────
+    |  EditProfileScreen 
+    |────────────────────────────────────────*/
+    Route::post('/me/update', [\App\Http\Controllers\MeController::class, 'update']);
+
+
+    /*  
+    |--------------------------------------------------------------------------
+    | 📌 Push Test (AUTH) — Ќе го вклучиме подоцна
+    |--------------------------------------------------------------------------
+    
+    Route::post('/push/test', [PushTestController::class, 'sendTest']);
+    */
 });
 
-// ✅ Voting (Pools)
-Route::middleware('auth:sanctum')->prefix('pools')->group(function () {
-    Route::get('/', [PoolController::class, 'index']);          // сите гласања
-    Route::post('/', [PoolController::class, 'store']);         // ново гласање (само админ)
-    Route::get('/{id}', [PoolController::class, 'show']);       // детали за гласање
-    Route::post('/{id}/vote', [PoolController::class, 'vote']); // гласај
-    Route::post('/{id}/close', [PoolController::class, 'close']); // затвори (само админ)
-});
-
-// ✅ Payments
-Route::middleware('auth:sanctum')->prefix('payments')->group(function () {
-    Route::get('/', [PaymentController::class, 'index']);
-    Route::get('/{id}', [PaymentController::class, 'show']);
-    Route::post('/{id}/pay', [PaymentController::class, 'pay']);
-    Route::get('/{id}/invoice', [PaymentController::class, 'downloadInvoice']);
-});
-
-// ✅ Notifications
-Route::middleware('auth:sanctum')->prefix('notifications')->group(function () {
-    Route::get('/', [NotificationController::class, 'index']);
-    Route::get('/notifications', [NotificationController::class, 'index']);
-    Route::post('/{id}/read', [NotificationController::class, 'markAsRead']);
-});
-
-// ✅ Forum (Posts + Comments)
-Route::middleware('auth:sanctum')->prefix('forum')->group(function () {
-    // 📌 Forum Posts
-    Route::get('/', [ForumController::class, 'index']);          // сите постови
-    Route::post('/', [ForumController::class, 'store']);         // нов пост
-    Route::get('/{id}', [ForumController::class, 'show']);       // детали за пост
-    Route::put('/{id}', [ForumController::class, 'update']);     // уреди пост
-    Route::delete('/{id}', [ForumController::class, 'destroy']); // избриши пост
-    Route::post('/{id}/lock', [ForumController::class, 'lock']); // заклучи пост (само админ)
-
-    // 📌 Comments
-    Route::get('/{postId}/comments', [ForumCommentController::class, 'index']);   // сите коментари на пост
-    Route::post('/{postId}/comments', [ForumCommentController::class, 'store']);  // нов коментар
-    Route::put('/comments/{commentId}', [ForumCommentController::class, 'update']);   // уреди коментар
-    Route::delete('/comments/{commentId}', [ForumCommentController::class, 'destroy']); // избриши коментар
-});
-
-Route::get('/ping', function () {
-    return response()->json([
-        'status' => 'ok',
-        'message' => 'API connection works ✅'
-    ]);
-});

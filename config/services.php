@@ -35,4 +35,21 @@ return [
         ],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Firebase Cloud Messaging
+    |--------------------------------------------------------------------------
+    |
+    | This section contains configuration for FCM push notifications.
+    | We use the legacy HTTP API (fcm/send) which requires only the server key.
+    |
+    */
+
+    'fcm' => [
+        'server_key' => env('FCM_SERVER_KEY'),
+        'project_id' => env('FIREBASE_PROJECT_ID', 'moja-zgrada'),
+        'service_account' => storage_path('app/firebase/service-account.json'),
+
+    ],
+
 ];
